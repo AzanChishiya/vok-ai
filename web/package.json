@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build --webpack",
+    "build:next": "next build --webpack",
+    "build": "bash scripts/build.sh",
     "start": "next start",
     "lint": "eslint"
   },
