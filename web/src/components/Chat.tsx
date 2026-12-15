@@ -169,10 +169,12 @@ export default function Chat() {
         engine = `${remote.backend} · ${remote.model}`;
       } else {
         const trimmedQ = text.trim();
+        const normQ = trimmedQ.toLowerCase().replace(/[?!.,]+$/g, "").trim().replace(/\s+/g, " ");
         const isConversational =
-          trimmedQ.length < 4 ||
-          /^(hi|hello|hey|yo|sup|thanks|thank you|thx|who are you|what are you|what can you do|help|capabilities|about|greetings)\b/i.test(trimmedQ) ||
-          /\b(who are you|what are you|your name|what can you do|how do you work)\b/i.test(trimmedQ);
+          normQ.length < 4 ||
+          /^(hi|hello|hey|yo|sup|thanks|thank you|thx|help|capabilities|about|greetings)\b/i.test(normQ) ||
+          /\b(who (are|r|is) (u|you|ya)|what (are|r|is) (u|you)|your name|what can you do|how do you work|who (made|built|created) you)\b/i.test(normQ) ||
+          /^(who|what)\s+(are|r|is|do)\s+(u|you)\b/i.test(normQ);
 
         if (isConversational) {
           reply = [
@@ -262,7 +264,7 @@ export default function Chat() {
       const assistantMsg: Msg = { id: uid("msg"), role: "assistant", text: `Engine error: ${msg}`, createdAt: Date.now(), engine: "error" };
       update((d) => ({
         ...d,
-        conversations: d.conversations.map((c) => (c.id === updated.id ? { ...c, messages: [...c.messages, assistantMsg], updatedAt: Date.now() } : c)),
+        conversations: d.conversations.map((c) => (c.id === updated.id ? { ...c, messages: [...c.messages, assistantMsg] } : c)),
       }));
       push(msg, "error");
     } finally {
