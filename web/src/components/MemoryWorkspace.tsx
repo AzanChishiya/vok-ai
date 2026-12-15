@@ -1,18 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getSession } from "@/lib/auth";
 import { useAppData } from "@/lib/store";
-import type { MemoryItem, MemoryKind } from "@/lib/types";
+import type { MemoryItem, MemoryKind, Session } from "@/lib/types";
 import { downloadJSON, formatDate, truncate, uid } from "@/lib/utils";
 import { Icon, useToast } from "./ui";
 
 const KINDS: MemoryKind[] = ["preference", "project", "fact", "task", "document", "conversation"];
 
 export default function MemoryWorkspace() {
-  const session = getSession();
-  const { push } = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update } = useAppData(session?.id || "anon");
+  const { push } = useToast();
   const [kind, setKind] = useState<MemoryKind>("fact");
   const [text, setText] = useState("");
   const [importance, setImportance] = useState(3);
