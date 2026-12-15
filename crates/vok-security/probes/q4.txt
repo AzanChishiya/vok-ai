@@ -1,1 +1,0 @@
-A {k}=[REDACTED]{suffix} redact_secrets(password, passwd) hunter2 B

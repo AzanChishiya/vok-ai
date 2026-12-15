@@ -1,1 +1,0 @@
-A {"exfiltrate"} rm -rf / drop database disable security grant admin mkfs. B
