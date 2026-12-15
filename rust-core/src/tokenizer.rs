@@ -20,6 +20,7 @@ pub fn decode(tokens: &[u32]) -> String {
         if t < 256 {
             bytes.push(t as u8);
         }
+        // skip specials
     }
     String::from_utf8_lossy(&bytes).to_string()
 }
