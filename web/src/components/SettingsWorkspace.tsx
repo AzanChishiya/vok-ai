@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { clearSession, deleteLocalAccount, getSession, isCloudAuth, signOut } from "@/lib/auth";
+import type { Session } from "@/lib/types";
 import { deleteCloudData } from "@/lib/cloud";
 import { useAppData } from "@/lib/store";
 import { downloadJSON } from "@/lib/utils";
@@ -10,9 +11,12 @@ import { applyTheme, Icon, useToast } from "./ui";
 
 export default function SettingsWorkspace() {
   const router = useRouter();
-  const session = getSession();
-  const { push } = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update } = useAppData(session?.id || "anon");
+  const { push } = useToast();
   const [prompt, setPrompt] = useState(data.settings.systemPrompt);
   const [busy, setBusy] = useState(false);
 
