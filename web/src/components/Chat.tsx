@@ -1,132 +1,317 @@
 "use client";
+
 import { useEffect, useRef, useState } from "react";
-import { vokGenerate, vokTrain, vokAnalyzeCode, vokDesignReview } from "@/lib/vok";
-import { supabase } from "@/lib/supabase";
+import { getSession } from "@/lib/auth";
+import { appendCloudMessage, cloudEnabled, createCloudConversation, loadCloudConversations } from "@/lib/cloud";
+import { checkEngine, streamRemote } from "@/lib/engine";
+import { recordUsage, useAppData } from "@/lib/store";
+import type { Conversation, EngineHealth, MemoryItem, Msg } from "@/lib/types";
+import { estimateTokens, formatDate, truncate, uid } from "@/lib/utils";
+import { cleanTinyOutput, restoreWeights, saveWeights, vokAnalyzeCode, vokDesignReview, vokGenerate, vokPlan, vokTrain } from "@/lib/vok";
+import { Icon, Markdown, useToast } from "./ui";
 
-type Msg = { role: "user" | "assistant"; text: string };
+const SUGGESTIONS = [
+  { title: "Review this Rust function", body: "Paste code in Code, or ask: /analyze fn main() { ... }", prompt: "/analyze fn main() { let x = read().unwrap(); println!(\"{}\", x); }" },
+  { title: "Plan a coding task", body: "Get a bounded plan with tools and checks.", prompt: "/plan coding Add pagination to the conversations API with tests" },
+  { title: "Critique a design brief", body: "Find gaps in accessibility and hierarchy.", prompt: "/design A landing page for a Rust developer tool, light theme, one primary action" },
+  { title: "Ask about the engine", body: "Understand what runs where, honestly.", prompt: "What model runs in this browser, and what are its limits?" },
+];
 
-export default function Chat({ username }: { username: string }) {
-  const [msgs, setMsgs] = useState<Msg[]>([
-    { role: "assistant", text: "I am vok.ai, built by Azan Hussain. I run on Rust (WASM) and learn continuously from our chats. Ask me to code, reverse-engineer, or design." },
-  ]);
+function reveal(text: string, onChunk: (s: string) => void): Promise<void> {
+  return new Promise((resolve) => {
+    let i = 0;
+    const step = Math.max(2, Math.round(text.length / 90));
+    const timer = setInterval(() => {
+      i += step;
+      onChunk(text.slice(0, i));
+      if (i >= text.length) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, 14);
+  });
+}
+
+export default function Chat() {
+  const { push } = useToast();
+  const session = getSession();
+  const { data, update, ready } = useAppData(session?.id || "anon");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [learnUrl, setLearnUrl] = useState("");
+  const [streamText, setStreamText] = useState("");
+  const [engineLabel, setEngineLabel] = useState("");
+  const [health, setHealth] = useState<EngineHealth | null>(null);
+  const [attach, setAttach] = useState<{ name: string; text: string } | null>(null);
+  const [loss, setLoss] = useState<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const cloudLoaded = useRef(false);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs]);
+  const conversation = data.conversations.find((c) => c.id === data.activeConversationId);
+  const messages = conversation?.messages || [];
+
+  useEffect(() => {
+    checkEngine().then(setHealth);
+    if (session) restoreWeights(session.id);
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !cloudEnabled() || session.mode !== "supabase" || cloudLoaded.current) return;
+    cloudLoaded.current = true;
+    loadCloudConversations(session.id).then((cloud) => {
+      if (!cloud.length) return;
+      update((d) => {
+        const map = new Map(d.conversations.map((c) => [c.id, c]));
+        for (const c of cloud) if (!map.has(c.id)) map.set(c.id, c);
+        return { ...d, conversations: Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt) };
+      });
+    });
+  }, [session, update]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, streamText]);
+
+  function addMemory(text: string) {
+    const item: MemoryItem = {
+      id: uid("mem"),
+      kind: "conversation",
+      text: truncate(text, 1200),
+      tags: ["chat"],
+      importance: 3,
+      source: "chat",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      pinned: false,
+    };
+    update((d) => ({ ...d, memories: [item, ...d.memories] }));
+    push("Saved to memory");
+  }
 
   async function send() {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || !session) return;
     setInput("");
-    setMsgs((m) => [...m, { role: "user", text }]);
     setBusy(true);
+    setStreamText("");
+    setLoss(null);
+
+    const userMsg: Msg = { id: uid("msg"), role: "user", text, createdAt: Date.now() };
+    const conv: Conversation = conversation || {
+      id: uid("conv"),
+      title: truncate(text.replace(/^\/\w+\s*/, ""), 52) || "New conversation",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: [],
+    };
+    const isNew = !conversation;
+    const history = [...conv.messages, userMsg];
+    const updated: Conversation = { ...conv, messages: history, updatedAt: Date.now() };
+    update((d) => ({
+      ...d,
+      conversations: [updated, ...d.conversations.filter((c) => c.id !== updated.id)],
+      activeConversationId: updated.id,
+    }));
+    if (cloudEnabled() && session.mode === "supabase") {
+      if (isNew) await createCloudConversation(session.id, updated.id, updated.title);
+      await appendCloudMessage(session.id, updated.id, userMsg);
+    }
+
     try {
       let reply = "";
+      let engine = "rust-wasm";
       const lower = text.toLowerCase();
-      if (lower.startsWith("/analyze")) {
-        const code = text.slice(8).trim();
-        reply = await vokAnalyzeCode(code || text);
+      const attachment = attach ? `\n\nAttached file ${attach.name}:\n${attach.text.slice(0, 12000)}` : "";
+
+      if (lower.startsWith("/help")) {
+        reply = "Commands:\n- `/analyze <code>` — static code review (Rust/WASM tool)\n- `/design <brief>` — design gap review\n- `/plan <specialist> <task>` — bounded agent plan\n- `/help` — this list\n\nEverything else goes to the selected engine. The local engine is a tiny experimental model; connect the Rust service for open-weight quality.";
+        engine = "tools";
+      } else if (lower.startsWith("/analyze")) {
+        reply = await vokAnalyzeCode(text.slice(8).trim() || text);
+        engine = "rust-wasm · analyze_code";
       } else if (lower.startsWith("/design")) {
-        reply = await vokDesignReview(text.slice(7).trim());
+        reply = await vokDesignReview(text.slice(7).trim() || text);
+        engine = "rust-wasm · design_review";
+      } else if (lower.startsWith("/plan")) {
+        const rest = text.slice(5).trim();
+        const [spec, ...taskParts] = rest.split(/\s+/);
+        const plan = await vokPlan(spec || "coding", taskParts.join(" ") || rest);
+        reply = plan.length
+          ? `Plan for **${spec || "coding"}**:\n${plan.map((s, i) => `${i + 1}. ${s.title}${s.detail || ""}${s.tool ? ` \`${s.tool}\`` : ""}`).join("\n")}\n\nRun it in Agent to execute the tools and record approvals.`
+          : "Could not build a plan for that task.";
+        engine = "rust-wasm · plan_task";
+      } else if (data.settings.useRemote && health?.configured) {
+        abortRef.current = new AbortController();
+        const remote = await streamRemote(history, (t) => setStreamText((prev) => prev + t), {
+          signal: abortRef.current.signal,
+          maxTokens: 700,
+        });
+        reply = remote.text.trim() || "(The service returned an empty reply.)";
+        engine = `${remote.backend} · ${remote.model}`;
       } else {
-        const ctx = msgs.slice(-6).map((m) => `${m.role}: ${m.text}`).join("\n");
-        const prompt = `${ctx}\nuser: ${text}\nassistant:`;
-        reply = await vokGenerate(prompt, 120, 0.8);
-        if (!reply.trim()) reply = "(model produced empty output; continuing to learn...)";
-      }
-      setMsgs((m) => [...m, { role: "assistant", text: reply }]);
-      const trainText = `user: ${text}\nassistant: ${reply}`;
-      vokTrain(trainText, 0.002).catch(() => {});
-      if (supabase) {
-        supabase.from("vok_conversations").insert({ username, role_user: text, role_assistant: reply }).then(() => {});
-      }
-    } catch (e: any) {
-      setMsgs((m) => [...m, { role: "assistant", text: `Error: ${e?.message || e}` }]);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function learnFromUrl() {
-    if (!learnUrl.trim()) return;
-    setBusy(true);
-    try {
-      const res = await fetch(learnUrl);
-      const txt = await res.text();
-      const { vokTrain: vt, loadVok } = await import("@/lib/vok");
-      const loss = await vt(txt.slice(0, 20000), 0.001);
-      const m = await loadVok();
-      m.ingest_github(txt.slice(0, 20000));
-      setMsgs((m2) => [...m2, { role: "assistant", text: `Learned from URL (loss ${loss.toFixed(4)}). Memory updated.` }]);
-      setLearnUrl("");
-    } catch (e: any) {
-      setMsgs((m2) => [...m2, { role: "assistant", text: `Learn failed: ${e?.message || e}` }]);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function learnFromGithub() {
-    const repo = prompt("GitHub repo (owner/name):");
-    if (!repo) return;
-    setBusy(true);
-    try {
-      const r = await fetch(`https://api.github.com/repos/${repo}/contents/`);
-      const j = await r.json();
-      let text = `Repository: ${repo}\n`;
-      if (Array.isArray(j)) {
-        for (const f of j.slice(0, 20)) {
-          if (f.type === "file" && (f.name.endsWith(".rs") || f.name.endsWith(".ts") || f.name.endsWith(".js") || f.name.endsWith(".py") || f.name.endsWith(".md"))) {
-            try {
-              const fr = await fetch(f.download_url);
-              const ft = await fr.text();
-              text += `\n--- ${f.name} ---\n${ft.slice(0, 4000)}\n`;
-            } catch {}
-          }
+        const system = data.settings.systemPrompt;
+        const recent = history.slice(-6).map((m) => `${m.role}: ${m.text}`).join("\n");
+        const prompt = `${system}\n${recent}${attachment}\nassistant:`;
+        const out = await vokGenerate(prompt, 80, 0.8);
+        reply = cleanTinyOutput(out) || "(The tiny local model produced no output. It is experimental; connect the Rust service for real answers.)";
+        engine = "rust-wasm · tiny transformer";
+        if (data.settings.streaming) {
+          await reveal(reply, setStreamText);
         }
       }
-      const m = await (await import("@/lib/vok")).loadVok();
-      m.ingest_github(text.slice(0, 40000));
-      setMsgs((m2) => [...m2, { role: "assistant", text: `Ingested GitHub repo ${repo}. Memory updated.` }]);
-    } catch (e: any) {
-      setMsgs((m2) => [...m2, { role: "assistant", text: `GitHub ingest failed: ${e?.message || e}` }]);
+
+      const assistantMsg: Msg = { id: uid("msg"), role: "assistant", text: reply, createdAt: Date.now(), engine };
+      update((d) => ({
+        ...d,
+        conversations: d.conversations.map((c) => (c.id === updated.id ? { ...c, messages: [...c.messages, assistantMsg], updatedAt: Date.now() } : c)),
+      }));
+      if (cloudEnabled() && session.mode === "supabase") await appendCloudMessage(session.id, updated.id, assistantMsg);
+
+      let trained = false;
+      if (data.settings.training) {
+        try {
+          const l = await vokTrain(`user: ${text}\nassistant: ${reply}`, 0.002);
+          setLoss(l);
+          trained = true;
+          await saveWeights(session.id);
+        } catch {
+          // Training is best-effort; the reply is already saved.
+        }
+      }
+      update((d) => recordUsage(d, estimateTokens(text + reply), trained));
+      if (data.settings.autoMemory) addMemory(reply);
+      setEngineLabel(engine);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Generation failed.";
+      const assistantMsg: Msg = { id: uid("msg"), role: "assistant", text: `Engine error: ${msg}`, createdAt: Date.now(), engine: "error" };
+      update((d) => ({
+        ...d,
+        conversations: d.conversations.map((c) => (c.id === updated.id ? { ...c, messages: [...c.messages, assistantMsg] } : c)),
+      }));
+      push(msg, "error");
     } finally {
       setBusy(false);
+      setStreamText("");
+      setAttach(null);
+      abortRef.current = null;
     }
   }
 
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 200_000) {
+      push("File is larger than 200 KB. Attach a smaller text file.", "error");
+      return;
+    }
+    const text = await file.text();
+    setAttach({ name: file.name, text });
+    push(`Attached ${file.name}`);
+  }
+
+  if (!ready) return <div className="workspace-pad"><span className="muted small">Loading workspace…</span></div>;
+
   return (
-    <div className="flex flex-col h-screen bg-neutral-950 text-neutral-100">
-      <header className="border-b border-neutral-800 px-4 py-3 flex items-center justify-between">
-        <div>
-          <span className="font-bold text-lg">vok.ai</span>
-          <span className="text-neutral-500 text-sm ml-2">by Azan Hussain · Rust/WASM · continuous learning</span>
-        </div>
-        <div className="text-xs text-neutral-500">user: {username}</div>
-      </header>
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {msgs.map((m, i) => (
-          <div key={i} className={`max-w-3xl ${m.role === "user" ? "ml-auto" : ""}`}>
-            <div className={`rounded-lg px-3 py-2 text-sm whitespace-pre-wrap ${m.role === "user" ? "bg-indigo-600" : "bg-neutral-800"}`}>
-              {m.text}
+    <div className="chat-wrap">
+      <div className="chat-scroll">
+        <div className="chat-inner">
+          {!conversation && (
+            <div className="chat-empty">
+              <span className="tag tag-accent"><i className="dot" /> {health?.configured ? "Rust service connected" : "Local Rust/WASM engine"}</span>
+              <h1 className="display" style={{ marginTop: 16 }}>What should we build?</h1>
+              <p>
+                VOK.AI runs a Rust engine in your browser and can connect to a native open-weight service. It is honest about limits:
+                the local model is tiny and experimental. Use it for tools, plans and experiments; connect the service for real language quality.
+              </p>
+              <div className="suggestions">
+                {SUGGESTIONS.map((s) => (
+                  <button key={s.title} type="button" className="suggestion" onClick={() => setInput(s.prompt)}>
+                    <strong>{s.title}</strong>
+                    <span>{s.body}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-        <div ref={endRef} />
-      </div>
-      <div className="border-t border-neutral-800 p-3 space-y-2">
-        <div className="flex gap-2">
-          <input value={learnUrl} onChange={(e) => setLearnUrl(e.target.value)} placeholder="Learn from URL (paste link)" className="flex-1 px-3 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-sm" />
-          <button onClick={learnFromUrl} disabled={busy} className="px-3 py-1.5 rounded bg-neutral-700 text-sm">Learn URL</button>
-          <button onClick={learnFromGithub} disabled={busy} className="px-3 py-1.5 rounded bg-neutral-700 text-sm">Learn GitHub</button>
+          )}
+
+          {messages.map((m) => (
+            <article key={m.id} className={`msg msg-${m.role}`}>
+              <div className="msg-head">
+                <span>{m.role === "user" ? session?.username || "you" : "vok.ai"}</span>
+                <span>·</span>
+                <span>{formatDate(m.createdAt)}</span>
+                {m.engine && <span className="tag" style={{ height: 19, fontSize: 10 }}>{m.engine}</span>}
+              </div>
+              <div className="msg-body">{m.role === "assistant" ? <Markdown text={m.text} /> : m.text}</div>
+              {m.role === "assistant" && (
+                <div className="msg-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => addMemory(m.text)}><Icon name="pin" size={12} /> Save to memory</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => navigator.clipboard.writeText(m.text).then(() => push("Copied reply"))}><Icon name="copy" size={12} /> Copy</button>
+                </div>
+              )}
+            </article>
+          ))}
+
+          {busy && (
+            <article className="msg msg-assistant">
+              <div className="msg-head"><span>vok.ai</span><span>·</span><span className="typing"><i /><i /><i /></span></div>
+              <div className="msg-body">
+                {streamText ? <Markdown text={streamText} /> : <span className="muted small">Running the Rust engine…</span>}
+              </div>
+            </article>
+          )}
+          {loss !== null && !busy && (
+            <p className="tiny muted" style={{ textAlign: "center" }}>Training step complete · loss {loss.toFixed(4)} · weights saved on this device</p>
+          )}
+          <div ref={endRef} />
         </div>
-        <div className="flex gap-2">
-          <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="Message vok.ai... (Enter to send, Shift+Enter newline). Commands: /analyze <code>, /design <desc>" className="flex-1 px-3 py-2 rounded bg-neutral-800 border border-neutral-700 text-sm resize-none" rows={2} />
-          <button onClick={send} disabled={busy} className="px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50">
-            {busy ? "..." : "Send"}
-          </button>
+      </div>
+
+      <div className="composer-wrap">
+        <div className="composer">
+          <div className="engine-line">
+            <span className={`tag ${health?.configured ? "tag-ok" : ""}`} style={{ height: 20, fontSize: 10.5 }}>
+              <i className="dot" /> {health?.configured ? `${health.backend || "vokd"} · ${health.model || "open-weight"}` : "local tiny model"}
+            </span>
+            {engineLabel && <span className="mono" style={{ fontSize: 10.5 }}>last: {engineLabel}</span>}
+            {attach && (
+              <span className="tag tag-accent" style={{ height: 20, fontSize: 10.5 }}>
+                <Icon name="file" size={10} /> {attach.name}
+                <button type="button" onClick={() => setAttach(null)} aria-label="Remove attachment" style={{ border: 0, background: "transparent", color: "inherit", padding: 0, display: "grid" }}><Icon name="close" size={10} /></button>
+              </span>
+            )}
+            <span style={{ marginLeft: "auto" }} className="composer-hint">/analyze · /design · /plan · /help</span>
+          </div>
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Message VOK.AI. Enter to send, Shift+Enter for a new line."
+            aria-label="Message"
+            rows={2}
+          />
+          <div className="composer-bar">
+            <div className="composer-tools">
+              <input ref={fileRef} type="file" accept=".txt,.md,.rs,.ts,.tsx,.js,.jsx,.py,.json,.sql,.toml,.css,.html,.yml,.yaml" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()} title="Attach a text file">
+                <Icon name="file" size={14} /> Attach
+              </button>
+              {busy && health?.configured && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => abortRef.current?.abort()}>
+                  <Icon name="stop" size={13} /> Stop
+                </button>
+              )}
+              <span className="composer-hint">{data.settings.training ? "training on" : "training off"} · {data.settings.useRemote ? "service preferred" : "local only"}</span>
+            </div>
+            <button type="button" className="send-btn" onClick={send} disabled={busy || !input.trim()} aria-label="Send message">
+              <Icon name="send" size={16} />
+            </button>
+          </div>
         </div>
       </div>
     </div>
