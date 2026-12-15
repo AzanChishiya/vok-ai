@@ -5,15 +5,18 @@ import { useRouter } from "next/navigation";
 import { changePassword, clearSession, getSession, isCloudAuth } from "@/lib/auth";
 import { checkEngine } from "@/lib/engine";
 import { useAppData } from "@/lib/store";
-import type { EngineHealth } from "@/lib/types";
+import type { EngineHealth, Session } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
 import { Icon, useToast } from "./ui";
 
 export default function SecurityWorkspace() {
   const router = useRouter();
-  const session = getSession();
-  const { push } = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data } = useAppData(session?.id || "anon");
+  const { push } = useToast();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
