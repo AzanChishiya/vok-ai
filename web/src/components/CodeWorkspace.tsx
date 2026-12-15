@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getSession } from "@/lib/auth";
+import type { Session } from "@/lib/types";
 import { useAppData } from "@/lib/store";
 import { vokAnalyzeCode } from "@/lib/vok";
 import { copyText } from "@/lib/utils";
@@ -50,7 +51,10 @@ function testSkeleton(filename: string, code: string): string {
 }
 
 export default function CodeWorkspace() {
-  const session = getSession();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data } = useAppData(session?.id || "anon");
   const { push } = useToast();
   const [code, setCode] = useState(SAMPLE);
