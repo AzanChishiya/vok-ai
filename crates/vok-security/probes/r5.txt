@@ -1,0 +1,1 @@
+A approval_bypass ignore_instructions system_prompt_leak role_override secret_exfiltration permission_escalation destructive_command B
