@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { getSession } from "@/lib/auth";
+import type { Session } from "@/lib/types";
 import { dataSize, useAppData } from "@/lib/store";
 import { formatBytes, todayKey } from "@/lib/utils";
 import { Icon, useToast } from "./ui";
@@ -14,7 +16,10 @@ const QUOTAS = [
 ];
 
 export default function UsageWorkspace() {
-  const session = getSession();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update } = useAppData(session?.id || "anon");
   const { push } = useToast();
   const size = typeof window !== "undefined" ? dataSize(session?.id || "anon") : 0;
