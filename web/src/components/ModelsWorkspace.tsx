@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { getSession } from "@/lib/auth";
 import { checkEngine } from "@/lib/engine";
 import { useAppData } from "@/lib/store";
-import type { EngineHealth } from "@/lib/types";
+import type { EngineHealth, Session } from "@/lib/types";
 import { localModelInfo, vokGenerate, type LocalModelInfo } from "@/lib/vok";
 import { Icon, useToast } from "./ui";
 
@@ -16,9 +16,12 @@ const REGISTRY = [
 ];
 
 export default function ModelsWorkspace() {
-  const session = getSession();
-  const { push } = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update } = useAppData(session?.id || "anon");
+  const { push } = useToast();
   const [info, setInfo] = useState<LocalModelInfo | null>(null);
   const [health, setHealth] = useState<EngineHealth | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
