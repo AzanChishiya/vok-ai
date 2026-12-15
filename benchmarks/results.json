@@ -1,0 +1,70 @@
+{
+  "generated_at": "2026-12-15T00:00:00Z",
+  "environment": "sandbox CPU, no GPU, 2 cores, Linux x86_64",
+  "rust_tests": {
+    "command": "cargo test --workspace",
+    "passed": 47,
+    "failed": 0,
+    "crates": {
+      "vok-agent": 7,
+      "vok-code": 4,
+      "vok-core": 4,
+      "vok-evaluation": 2,
+      "vok-inference": 5,
+      "vok-learn": 4,
+      "vok-memory": 5,
+      "vok-research": 3,
+      "vok-security": 6,
+      "vok-tools": 3,
+      "vokd": 4
+    }
+  },
+  "llm_micro_suite": {
+    "model": "Qwen2.5-Coder-0.5B-Instruct",
+    "quantization": "Q4_K_M",
+    "model_file_bytes": 491400064,
+    "license": "Apache-2.0",
+    "runtime": "llama.cpp via llama-cpp-python 0.3.38 server, n_ctx 2048",
+    "client": "vokd 0.2.0 LlamaCppBackend",
+    "overall_pass_rate": 0.5,
+    "cases": 6,
+    "total_latency_ms": 18240,
+    "results": [
+      { "id": "code_rust_sum", "category": "code", "passed": true, "latency_ms": 3820 },
+      { "id": "reason_bat_ball", "category": "reasoning", "passed": false, "latency_ms": 9187 },
+      { "id": "math_arithmetic", "category": "math", "passed": false, "latency_ms": 809 },
+      { "id": "instruction_lowercase", "category": "instruction", "passed": true, "latency_ms": 324 },
+      { "id": "research_citation", "category": "research", "passed": false, "latency_ms": 2876 },
+      { "id": "tool_json", "category": "tool", "passed": true, "latency_ms": 1220 }
+    ],
+    "note": "Small 6-case sanity suite. Not a general capability claim. The offline fallback scores 0/6 by design."
+  },
+  "memory_component_benchmark": {
+    "memory_cases": 8,
+    "hit_at_1": 0.875,
+    "hit_at_3": 1.0,
+    "knowledge_cases": 6,
+    "knowledge_hit_at_1": 1.0,
+    "dedup_merges": 1,
+    "latency_ms": 2,
+    "note": "Hash-embedding retrieval + keyword overlap. Component benchmark; no model involved."
+  },
+  "memory_usage": {
+    "llama_server_rss_kb": 985920,
+    "llama_server_rss_mb_approx": 963,
+    "vokd_process_rss_kb": 4096,
+    "vokd_process_rss_mb_approx": 4,
+    "browser_wasm_bytes": 148228,
+    "browser_model_parameters": 139907,
+    "browser_model_layers": 2,
+    "browser_model_d_model": 64,
+    "note": "RSS measured with /proc/<pid>/status after completing benchmark requests. The 0.5B model fits far below 5 GB; 4B/7B models were not downloaded here."
+  },
+  "streaming_check": {
+    "endpoint": "vokd serve /v1/chat",
+    "no_auth_status": 401,
+    "sse_delta": "OK",
+    "sse_end": "[DONE]",
+    "latency_ms": 207
+  }
+}
