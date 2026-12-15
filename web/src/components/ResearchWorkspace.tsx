@@ -1,17 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getSession } from "@/lib/auth";
 import { buildBrief, fetchSource, makeDoc } from "@/lib/research";
 import { useAppData } from "@/lib/store";
-import type { KnowledgeDoc } from "@/lib/types";
-import { copyText, formatDate, truncate } from "@/lib/utils";
+import type { KnowledgeDoc, Session } from "@/lib/types";
+import { copyText, formatDate, truncate, uid } from "@/lib/utils";
 import { Icon, Markdown, useToast } from "./ui";
 
 export default function ResearchWorkspace() {
-  const session = getSession();
-  const { push } = useToast();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update } = useAppData(session?.id || "anon");
+  const { push } = useToast();
   const [question, setQuestion] = useState("How do I add row level security to a Supabase table?");
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
