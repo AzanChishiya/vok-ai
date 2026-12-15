@@ -5,7 +5,7 @@ import { getSession } from "@/lib/auth";
 import { appendCloudMessage, cloudEnabled, createCloudConversation, loadCloudConversations } from "@/lib/cloud";
 import { checkEngine, streamRemote } from "@/lib/engine";
 import { recordUsage, useAppData } from "@/lib/store";
-import type { Conversation, EngineHealth, MemoryItem, Msg } from "@/lib/types";
+import type { Conversation, EngineHealth, MemoryItem, Msg, Session } from "@/lib/types";
 import { estimateTokens, formatDate, truncate, uid } from "@/lib/utils";
 import { cleanTinyOutput, restoreWeights, saveWeights, vokAnalyzeCode, vokDesignReview, vokGenerate, vokPlan, vokTrain } from "@/lib/vok";
 import { Icon, Markdown, useToast } from "./ui";
@@ -34,7 +34,10 @@ function reveal(text: string, onChunk: (s: string) => void): Promise<void> {
 
 export default function Chat() {
   const { push } = useToast();
-  const session = getSession();
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    setSession(getSession());
+  }, []);
   const { data, update, ready } = useAppData(session?.id || "anon");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,7 +101,7 @@ export default function Chat() {
     setLoss(null);
 
     const userMsg: Msg = { id: uid("msg"), role: "user", text, createdAt: Date.now() };
-    const conv: Conversation = conversation || {
+    let conv: Conversation = conversation || {
       id: uid("conv"),
       title: truncate(text.replace(/^\/\w+\s*/, ""), 52) || "New conversation",
       createdAt: Date.now(),
@@ -225,7 +228,7 @@ export default function Chat() {
               </p>
               <div className="suggestions">
                 {SUGGESTIONS.map((s) => (
-                  <button key={s.title} type="button" className="suggestion" onClick={() => setInput(s.prompt)}>
+                  <button key={s.title} type="button" className="suggestion" onClick={() => { setInput(s.prompt); requestAnimationFrame(() => { const ta = document.querySelector('textarea[aria-label="Message"]') as HTMLTextAreaElement | null; ta?.focus(); ta?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }); }}>
                     <strong>{s.title}</strong>
                     <span>{s.body}</span>
                   </button>
