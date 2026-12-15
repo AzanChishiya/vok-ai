@@ -1,0 +1,20 @@
+[package]
+name = "vokd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOK.AI Rust inference service and CLI: streams chat from llama.cpp, serves authenticated HTTP API, runs benchmarks."
+
+[[bin]]
+name = "vokd"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../../crates/vok-core" }
+vok-inference = { path = "../../crates/vok-inference" }
+vok-agent = { path = "../../crates/vok-agent" }
+vok-tools = { path = "../../crates/vok-tools" }
+vok-evaluation = { path = "../../crates/vok-evaluation" }
+vok-security = { path = "../../crates/vok-security" }

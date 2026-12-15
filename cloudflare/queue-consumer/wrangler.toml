@@ -1,0 +1,22 @@
+name = "vok-queue-consumer"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Free plan: Queues 10,000 operations/day, 24 hour retention. Configure the DLQ in the dashboard.
+
+[vars]
+SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
+
+# Secrets (`wrangler secret put`): SUPABASE_SERVICE_ROLE_KEY (server-side only, never in the browser)
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "vok-files"
+
+[[queues.consumers]]
+queue = "vok-jobs"
+max_batch_size = 10
+max_batch_timeout = 10
+max_retries = 3
+dead_letter_queue = "vok-jobs-dlq"

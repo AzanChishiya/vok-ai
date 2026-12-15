@@ -1,0 +1,10 @@
+[package]
+name = "vok-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Input validation, secret redaction, prompt-injection guards, URL and path checks."
+
+[dependencies]
+serde = { workspace = true }
+vok-core = { path = "../vok-core" }

@@ -1,0 +1,10 @@
+[package]
+name = "vok-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared types, errors and helpers for VOK.AI."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

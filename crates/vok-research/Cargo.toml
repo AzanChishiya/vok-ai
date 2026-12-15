@@ -1,0 +1,13 @@
+[package]
+name = "vok-research"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Research planning, source ranking, extractive summarization with citations."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../vok-core" }
+vok-memory = { path = "../vok-memory" }
+vok-security = { path = "../vok-security" }

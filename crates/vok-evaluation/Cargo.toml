@@ -1,0 +1,14 @@
+[package]
+name = "vok-evaluation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Small deterministic benchmark harness for any ModelBackend plus memory retrieval benchmarks."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../vok-core" }
+vok-inference = { path = "../vok-inference" }
+vok-memory = { path = "../vok-memory" }
+vok-learn = { path = "../vok-learn" }

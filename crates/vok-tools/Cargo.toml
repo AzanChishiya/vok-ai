@@ -1,0 +1,13 @@
+[package]
+name = "vok-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sandboxed tool implementations: calculator, sandboxed file read/list, code analysis, design critique."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../vok-core" }
+vok-code = { path = "../vok-code" }
+vok-security = { path = "../vok-security" }

@@ -1,0 +1,12 @@
+[package]
+name = "vok-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agent roles, planning, bounded tool execution with approvals, retries, cancellation."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../vok-core" }
+vok-security = { path = "../vok-security" }

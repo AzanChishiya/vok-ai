@@ -1,0 +1,11 @@
+[package]
+name = "vok-inference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Model abstraction: open-weight registry, llama.cpp backend with streaming, offline fallback."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+vok-core = { path = "../vok-core" }
