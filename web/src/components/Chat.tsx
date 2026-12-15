@@ -7,7 +7,7 @@ import { checkEngine, streamRemote } from "@/lib/engine";
 import { recordUsage, useAppData } from "@/lib/store";
 import type { Conversation, EngineHealth, MemoryItem, Msg, Session } from "@/lib/types";
 import { estimateTokens, formatDate, truncate, uid } from "@/lib/utils";
-import { cleanTinyOutput, restoreWeights, saveWeights, vokAnalyzeCode, vokDesignReview, vokGenerate, vokPlan, vokTrain } from "@/lib/vok";
+import { cleanTinyOutput, localModelInfo, restoreWeights, saveWeights, vokAnalyzeCode, vokDesignReview, vokGenerate, vokPlan, vokTrain } from "@/lib/vok";
 import { Icon, Markdown, useToast } from "./ui";
 
 const SUGGESTIONS = [
@@ -144,6 +144,21 @@ export default function Chat() {
           ? `Plan for **${spec || "coding"}**:\n${plan.map((s, i) => `${i + 1}. ${s.title}${s.detail || ""}${s.tool ? ` \`${s.tool}\`` : ""}`).join("\n")}\n\nRun it in Agent to execute the tools and record approvals.`
           : "Could not build a plan for that task.";
         engine = "rust-wasm · plan_task";
+      } else if (lower.includes("model") && (lower.includes("browser") || lower.includes("engine") || lower.includes("limit"))) {
+        const info = await localModelInfo();
+        const h = health;
+        reply = [
+          "Browser engine (Rust/WASM):",
+          info ? `- ${info.params.toLocaleString()} parameters, ${info.layers} layers, d_model ${info.d_model}, vocab ${info.vocab}, context ${info.max_seq} tokens` : "- (loading model info…)",
+          `- Runtime: ${info?.runtime ?? "wasm"}`,
+          "- It is a tiny experimental transformer. Its output is often unreadable; it is not a real assistant.",
+          "",
+          "Native service (vokd):",
+          h?.configured ? `- Connected: ${h.backend || "vokd"} · ${h.model || "open-weight"}` : "- Not configured. Set VOK_INFERENCE_URL and VOK_INFERENCE_TOKEN to run open-weight GGUF models.",
+          "",
+          "Limits: 128-token context in the browser, no reliable reasoning, output-head-only training, weights saved in IndexedDB. Connect the native service for real answers.",
+        ].join("\n");
+        engine = "info";
       } else if (data.settings.useRemote && health?.configured) {
         abortRef.current = new AbortController();
         const remote = await streamRemote(history, (t) => setStreamText((prev) => prev + t), {

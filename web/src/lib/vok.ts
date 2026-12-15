@@ -1,23 +1,4 @@
-// Client-only loader for the Rust/WASM core.
-export type VokModule = {
-  default: (input?: string | URL | Request) => Promise<unknown>;
-  init: (seed: bigint) => void;
-  generate: (prompt: string, maxTokens: number, temperature: number) => string;
-  train: (text: string, lr: number) => number;
-  pretrain: (steps: number, lr: number) => number;
-  save_weights: () => Uint8Array;
-  load_weights: (bytes: Uint8Array) => boolean;
-  memory_size: () => number;
-  analyze_code: (code: string) => string;
-  github_summary: (text: string) => string;
-  design_review: (desc: string) => string;
-  plan_task: (specialist: string, task: string) => string;
-  model_info: () => string;
-  ingest_github: (text: string) => number;
-  ingest_google: (text: string) => number;
-  version: () => string;
-};
-
+// Client-only loader for the Rust/WASM core. Heavy work runs in a Web Worker so the UI stays responsive.
 export type LocalModelInfo = {
   params: number;
   d_model: number;
@@ -27,33 +8,45 @@ export type LocalModelInfo = {
   runtime: string;
 };
 
-let modPromise: Promise<VokModule> | null = null;
+let worker: Worker | null = null;
+let reqId = 0;
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
 
-export function loadVok(): Promise<VokModule> {
-  if (typeof window === "undefined") return Promise.reject(new Error("vok runs in the browser only"));
-  if (!modPromise) {
-    const importer = new Function("p", "return import(p)") as (p: string) => Promise<VokModule>;
-    modPromise = importer("/wasm/vok_core.js").then(async (m) => {
-      await m.default("/wasm/vok_core_bg.wasm");
-      try {
-        m.init(BigInt(42));
-      } catch {
-        // init is idempotent; ignore double init
-      }
-      return m;
-    });
+function getWorker(): Worker {
+  if (typeof window === "undefined") throw new Error("vok runs in the browser only");
+  if (!worker) {
+    worker = new Worker("/vok-worker.js");
+    worker.onmessage = (e: MessageEvent) => {
+      const { id, result, error } = e.data || {};
+      const p = pending.get(id);
+      if (!p) return;
+      pending.delete(id);
+      if (error) p.reject(new Error(error));
+      else p.resolve(result);
+    };
+    worker.onerror = (e) => {
+      for (const p of pending.values()) p.reject(new Error(e.message || "worker error"));
+      pending.clear();
+    };
   }
-  return modPromise;
+  return worker;
+}
+
+function rpc(type: string, args: any = {}): Promise<any> {
+  const w = getWorker();
+  const id = ++reqId;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    w.postMessage({ id, type, args });
+  });
 }
 
 export async function vokGenerate(prompt: string, maxTokens = 120, temperature = 0.8): Promise<string> {
-  const m = await loadVok();
-  return m.generate(prompt, maxTokens, temperature);
+  return rpc("generate", { prompt, maxTokens, temperature }) as Promise<string>;
 }
 
 export async function vokTrain(text: string, lr = 0.002): Promise<number> {
-  const m = await loadVok();
-  return m.train(text, lr);
+  return rpc("train", { text, lr }) as Promise<number>;
 }
 
 let pretrainPromise: Promise<number> | null = null;
@@ -61,7 +54,7 @@ let pretrainPromise: Promise<number> | null = null;
 /** Warm the tiny model on a built-in corpus once per page load. Returns the loss. */
 export function vokPretrain(steps = 40, lr = 0.5): Promise<number> {
   if (!pretrainPromise) {
-    pretrainPromise = loadVok().then((m) => m.pretrain(steps, lr));
+    pretrainPromise = rpc("pretrain", { steps, lr }) as Promise<number>;
   }
   return pretrainPromise;
 }
@@ -76,19 +69,17 @@ export function cleanTinyOutput(text: string): string {
 }
 
 export async function vokAnalyzeCode(code: string): Promise<string> {
-  const m = await loadVok();
-  return m.analyze_code(code);
+  return rpc("analyze_code", { code }) as Promise<string>;
 }
 
 export async function vokDesignReview(desc: string): Promise<string> {
-  const m = await loadVok();
-  return m.design_review(desc);
+  return rpc("design_review", { desc }) as Promise<string>;
 }
 
 export async function vokPlan(specialist: string, task: string): Promise<Array<{ title: string; tool?: string | null; detail?: string }>> {
-  const m = await loadVok();
   try {
-    return JSON.parse(m.plan_task(specialist, task)) as Array<{ title: string; tool?: string | null; detail?: string }>;
+    const raw = await (rpc("plan_task", { specialist, task }) as Promise<string>);
+    return JSON.parse(raw) as Array<{ title: string; tool?: string | null; detail?: string }>;
   } catch {
     return [];
   }
@@ -96,8 +87,8 @@ export async function vokPlan(specialist: string, task: string): Promise<Array<{
 
 export async function localModelInfo(): Promise<LocalModelInfo | null> {
   try {
-    const m = await loadVok();
-    return JSON.parse(m.model_info()) as LocalModelInfo;
+    const raw = await (rpc("model_info", {}) as Promise<string>);
+    return JSON.parse(raw) as LocalModelInfo;
   } catch {
     return null;
   }
@@ -119,17 +110,17 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 export async function saveWeights(userId: string): Promise<number> {
-  const m = await loadVok();
-  const bytes = m.save_weights();
+  const bytes = (await rpc("save_weights", {})) as number[];
+  const arr = new Uint8Array(bytes);
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(bytes, userId);
+    tx.objectStore(STORE).put(arr, userId);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
   db.close();
-  return bytes.byteLength;
+  return arr.byteLength;
 }
 
 export async function restoreWeights(userId: string): Promise<boolean> {
@@ -143,8 +134,7 @@ export async function restoreWeights(userId: string): Promise<boolean> {
     });
     db.close();
     if (!bytes) return false;
-    const m = await loadVok();
-    return m.load_weights(bytes);
+    return (await rpc("load_weights", { bytes: Array.from(bytes) })) as boolean;
   } catch {
     return false;
   }
